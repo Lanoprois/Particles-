@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Particle Field – Finger Disturbance</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background: #000;
+            height: 100vh;
+        }
+        #canvas {
+            display: block;
+        }
+        #info {
+            position: absolute;
+            bottom: 16px;
+            left: 16px;
+            color: #aaa;
+            font-family: Arial, sans-serif;
+            font-size: 13px;
+            background: rgba(0,0,0,0.6);
+            padding: 8px 12px;
+            border-radius: 6px;
+            pointer-events: none;
+            z-index: 10;
+        }
+        #credit {
+            position: absolute;
+            bottom: 16px;
+            right: 16px;
+            color: #888;
+            font-family: Arial, sans-serif;
+            font-size: 12px;
+            background: rgba(0,0,0,0.5);
+            padding: 6px 10px;
+            border-radius: 6px;
+            pointer-events: none;
+            z-index: 10;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="canvas"></canvas>
+    <div id="info">
+        Move your finger/hand in front of the camera.<br>
+        Nearby dots get pushed away — distant ones stay calm.
+    </div>
+    <div id="credit">
+        Made by Shreyash Singh Rawat
+    </div>
+
+    <!-- MediaPipe Hands (using a more reliable / recent CDN path) -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4/hands.js" crossorigin="anonymous"></script>
+
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+
+        let w = canvas.width = window.innerWidth;
+        let h = canvas.height = window.innerHeight;
+
+        window.addEventListener('resize', () => {
+            w = canvas.width = window.innerWidth;
+            h = canvas.height = window.innerHeight;
+            initParticles();
+        });
+
+        // ─── Particles ───────────────────────────────────────────────────────
+        const particles = [];
+        const COUNT = 12000;           // Keep count, but more organized
+        const GRID_SPACING = 20;       // Grid-based organization (more structured)
+        const INFLUENCE = 280;         // Increased radius for advanced interaction
+        const MAX_PUSH = 65;           // Stronger push for quicker response
+        const RETURN = 0.88;           // Adjusted for smoother, advanced damping
+        const CONNECT_DISTANCE = 80;   // Advanced: Connect nearby particles with lines
+        const COLOR_VARIATION = true;  // Advanced: Vary particle colors subtly
+
+        class Particle {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.ox = x;
+                this.oy = y;
+                this.size = 1.2 + Math.random() * 1.8; // Varied sizes for advanced look
+                this.color = COLOR_VARIATION ? `hsl(${Math.random() * 60 + 180}, 80%, ${60 + Math.random() * 20}%)` : 'rgba(240,240,255,0.92)';
+            }
+            update(attractors) {
+                let dx = 0, dy = 0;
+
+                attractors.forEach(p => {
+                    const diffX = this.x - p.x;
+                    const diffY = this.y - p.y;
+                    const d2 = diffX*diffX + diffY*diffY;
+                    if (d2 < INFLUENCE*INFLUENCE && d2 > 25) {
+                        const d = Math.hypot(diffX, diffY);
+                        const force = Math.pow(1 - d/INFLUENCE, 3.0) * MAX_PUSH; // Advanced force curve
+                        dx += diffX / d * force;
+                        dy += diffY / d * force;
+                    }
+                });
+
+                this.x += dx;
+                this.y += dy;
+
+                // Advanced return with easing
+                const returnX = (this.ox - this.x) * (1 - RETURN);
+                const returnY = (this.oy - this.y) * (1 - RETURN);
+                this.x += returnX + Math.sin(returnX * 0.1); // Subtle oscillation for advanced feel
+                this.y += returnY + Math.sin(returnY * 0.1);
+            }
+            draw() {
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.size, 0, Math.PI*2);
+                ctx.fillStyle = this.color;
+                ctx.fill();
+            }
+            connectTo(other) {
+                const dist = Math.hypot(this.x - other.x, this.y - other.y);
+                if (dist < CONNECT_DISTANCE) {
+                    ctx.beginPath();
+                    ctx.moveTo(this.x, this.y);
+                    ctx.lineTo(other.x, other.y);
+                    ctx.strokeStyle = `rgba(200,200,255,${0.2 * (1 - dist / CONNECT_DISTANCE)})`;
+                    ctx.lineWidth = 0.8;
+                    ctx.stroke();
+                }
+            }
+        }
+
+        function initParticles() {
+            particles.length = 0;
+            const cols = Math.ceil(w / GRID_SPACING);
+            const rows = Math.ceil(h / GRID_SPACING);
+            for (let row = 0; row < rows; row++) {
+                for (let col = 0; col < cols; col++) {
+                    if (particles.length >= COUNT) break;
+                    // Organized grid with slight random offset for natural look
+                    const x = col * GRID_SPACING + (Math.random() - 0.5) * (GRID_SPACING / 2);
+                    const y = row * GRID_SPACING + (Math.random() - 0.5) * (GRID_SPACING / 2);
+                    if (x < w && y < h) {
+                        particles.push(new Particle(x, y));
+                    }
+                }
+            }
+        }
+
+        initParticles();
+
+        // ─── MediaPipe Hands ─────────────────────────────────────────────────
+        const hands = new Hands({locateFile: (file) => {
+            return `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4/${file}`;
+        }});
+
+        hands.setOptions({
+            maxNumHands: 2,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.6,
+            minTrackingConfidence: 0.5
+        });
+
+        let latestTips = [];
+
+        hands.onResults(results => {
+            latestTips = [];
+
+            if (results.multiHandLandmarks && results.multiHandedness) {
+                results.multiHandLandmarks.forEach((landmarks, i) => {
+                    const handedness = results.multiHandedness[i].label;
+                    [4, 8, 12, 16, 20].forEach(idx => {
+                        const lm = landmarks[idx];
+                        latestTips.push({
+                            x: (1 - lm.x) * w,  // flip horizontally
+                            y: lm.y * h
+                        });
+                    });
+                });
+            }
+        });
+
+        // Dummy video element (we don't display it)
+        const dummyVideo = document.createElement('video');
+        dummyVideo.width = 960;
+        dummyVideo.height = 720;
+        dummyVideo.autoplay = true;
+        dummyVideo.playsinline = true;
+
+        const camera = new Camera(dummyVideo, {
+            onFrame: async () => {
+                await hands.send({image: dummyVideo});
+            },
+            width: 960,
+            height: 720
+        });
+
+        camera.start().catch(err => {
+            console.error("Camera error:", err);
+            alert("Please allow camera access and try again.\n\nIf it still doesn't work:\n1. Check lighting\n2. Move closer (30–80 cm)\n3. Try another browser");
+        });
+
+        // ─── Animation Loop ──────────────────────────────────────────────────
+        function animate() {
+            // Enhanced fade with stronger trails for advanced visuals
+            ctx.fillStyle = 'rgba(0,0,0,0.12)';
+            ctx.fillRect(0, 0, w, h);
+
+            // Draw connections first (advanced feature)
+            for (let i = 0; i < particles.length; i += 2) { // Skip every other to optimize
+                for (let j = i + 1; j < particles.length; j += 3) { // Sparse checks for perf
+                    particles[i].connectTo(particles[j]);
+                }
+            }
+
+            particles.forEach(p => {
+                p.update(latestTips);
+                p.draw();
+            });
+
+            requestAnimationFrame(animate);
+        }
+
+        animate();
+    </script>
+</body>
+</html>
